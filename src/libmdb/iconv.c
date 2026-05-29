@@ -17,7 +17,12 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include "mdbtools.h"
+
+#if !defined(HAVE_ICONV) && (defined(_WIN32) || defined(WIN32) || defined(_WIN64) || defined(WIN64) || defined(WINDOWS))
+#include <windows.h>
+#endif
 
 #ifndef MIN
 #define MIN(a,b) (a>b ? b : a)
@@ -101,7 +106,17 @@ static size_t unicode2ascii_locale(mdb_locale_t locale, const char *in_ptr, size
     w[len_in/2] = '\0';
 
 #if defined(_WIN32) || defined(WIN32) || defined(_WIN64) || defined(WIN64) || defined(WINDOWS)
-    count = _wcstombs_l(dest, w, len_out, locale);
+    size_t wlen = len_in / 2;
+    int cbMultiByte = (len_out > INT_MAX) ? INT_MAX : (int)len_out;
+    int cchWideChar = (wlen > INT_MAX) ? INT_MAX : (int)wlen;
+    (void)locale;
+
+    while (cchWideChar > 0) {
+        count = WideCharToMultiByte(CP_UTF8, 0, w, cchWideChar, dest, cbMultiByte, NULL, NULL);
+        if (count != 0 || GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+            break;
+        cchWideChar--;
+    }
 #elif defined(HAVE_WCSTOMBS_L)
     count = wcstombs_l(dest, w, len_out, locale);
 #else
@@ -110,8 +125,10 @@ static size_t unicode2ascii_locale(mdb_locale_t locale, const char *in_ptr, size
     uselocale(oldlocale);
 #endif
     free(w);
-    if (count == (size_t)-1)
+    if (count == (size_t)-1 || count == 0) {
+        dest[0] = '\0';
         return 0;
+    }
 
     dest[count] = '\0';
 	return count;
@@ -355,7 +372,7 @@ void mdb_iconv_init(MdbHandle *mdb)
 		mdb->iconv_in = iconv_open(iconv_code, jet3_iconv_code);
 	}
 #elif defined(_WIN32) || defined(WIN32) || defined(_WIN64) || defined(WIN64) || defined(WINDOWS)
-    mdb->locale = _create_locale(LC_CTYPE, ".65001");
+    mdb->locale = NULL;
 #else
     mdb->locale = newlocale(LC_CTYPE_MASK, "C.UTF-8", NULL);
 #endif
